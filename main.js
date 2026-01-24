@@ -78,6 +78,7 @@ let localProjectiles = []; // Used for prediction, but truth is networked for hi
 let shopOpen = false;
 let shopTimer = 0;
 let shopItems = [];
+let portalLoc = null; // Coordinates for the shop portal
 
 // --- Input Handling ---
 function setupInput() {
@@ -463,16 +464,6 @@ function loop(timestamp) {
         if (shopTimer <= 0) closeShop();
     } else {
         if (player.shopCooldownTimer > 0) player.shopCooldownTimer -= dt;
-        
-        // Trigger shop logic based on wave?
-        // Prompt says: "Every 3 rounds survived (3, 6, 9)".
-        // And "Portal manifests". For MVP, we auto-trigger if cooldown is done AND wave % 3 == 0.
-        // Or simpler: Button appears? Prompt says "Portal manifests".
-        // Let's make it a key press 'B' or UI button when available.
-        // Actually prompt says "Walking into this portal".
-        // Let's simulate that by drawing a portal near player when conditions met.
-        // For robustness in this code block: If Wave % 3 === 0 and !cooldown, we spawn a local portal entity.
-        // If player touches it -> triggerShop().
     }
 
     // 2. Camera Follow
@@ -589,23 +580,72 @@ function loop(timestamp) {
         ctx.restore();
     }
 
-    // Portal (if valid)
-    if (gameState.wave % 3 === 0 && player.shopCooldownTimer <= 0 && !shopOpen) {
-        // Draw a portal relative to player to indicate availability
-        // For gameplay flow, let's spawn it 100px in front of player
-        const portalX = player.x + 100;
-        const portalY = player.y;
-        
+    // Portal Logic
+    const portalActive = gameState.wave % 3 === 0 && player.shopCooldownTimer <= 0 && !shopOpen;
+    
+    if (portalActive) {
+        // Initialize portal location if not set
+        if (!portalLoc) {
+            // Spawn ~300px away in random direction or aim direction
+            // Prefer aim direction so it appears on screen
+            let angle = Math.atan2(input.aimY, input.aimX);
+            if (input.aimX === 0 && input.aimY === 0) angle = Math.random() * Math.PI * 2;
+            
+            // Add slight variance
+            angle += (Math.random() - 0.5) * 1.0;
+            
+            const dist = 300;
+            portalLoc = {
+                x: player.x + Math.cos(angle) * dist,
+                y: player.y + Math.sin(angle) * dist
+            };
+        }
+
+        // Render Portal
         ctx.save();
-        ctx.translate(portalX - camera.x, portalY - camera.y);
+        ctx.translate(portalLoc.x - camera.x, portalLoc.y - camera.y);
         ctx.rotate(timestamp / 500);
-        ctx.fillStyle = "gold";
-        ctx.fillRect(-20, -20, 40, 40);
+        
+        // Glow effect
+        ctx.shadowBlur = 20;
+        ctx.shadowColor = "gold";
+        ctx.fillStyle = "#ffd700";
+        ctx.fillRect(-25, -25, 50, 50);
+        
+        // Inner portal
+        ctx.rotate(timestamp / -200);
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(-10, -10, 20, 20);
         ctx.restore();
 
-        if (getDistance(player.x, player.y, portalX, portalY) < 40) {
+        // Guide Arrow (if offscreen)
+        const screenX = portalLoc.x - camera.x;
+        const screenY = portalLoc.y - camera.y;
+        if (screenX < 0 || screenX > canvas.width || screenY < 0 || screenY > canvas.height) {
+            const dx = portalLoc.x - player.x;
+            const dy = portalLoc.y - player.y;
+            const angle = Math.atan2(dy, dx);
+            
+            ctx.save();
+            ctx.translate(player.x - camera.x, player.y - camera.y);
+            ctx.rotate(angle);
+            ctx.translate(60, 0); // Distance from player center
+            
+            ctx.fillStyle = "gold";
+            ctx.beginPath();
+            ctx.moveTo(0, -10);
+            ctx.lineTo(15, 0);
+            ctx.lineTo(0, 10);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // Check Collision
+        if (getDistance(player.x, player.y, portalLoc.x, portalLoc.y) < 50) {
             triggerShop();
         }
+    } else {
+        portalLoc = null;
     }
 
     // Enemies
