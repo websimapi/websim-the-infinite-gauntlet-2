@@ -20,6 +20,18 @@ assets.enemyFast.src = 'enemy_fast.png';
 assets.enemyElite.src = 'enemy_elite.png';
 assets.projectile.src = 'projectile.png';
 
+const peerImageCache = {};
+function getPeerImage(url) {
+    if (!url) return assets.player;
+    if (!peerImageCache[url]) {
+        const img = new Image();
+        img.src = url;
+        img.crossOrigin = "Anonymous";
+        peerImageCache[url] = img;
+    }
+    return peerImageCache[url];
+}
+
 // --- Config ---
 const CONFIG = {
     playerSpeed: 300,
@@ -215,73 +227,96 @@ function playSound(audio, vol) {
 
 // Enemy AI (Host only logic, but shared state structure)
 let enemySpawnTimer = 0;
+const WAVE_DURATION = 45000; // 45s active
+const REST_DURATION = 10000; // 10s rest
 
 function updateHostLogic(dt) {
     if (!isHost()) return;
 
     let enemiesChanged = false;
     const currentEnemies = { ...gameState.enemies };
+    const now = Date.now();
+    const elapsed = now - gameState.waveStart;
 
-    // 1. Spawning
-    enemySpawnTimer -= dt;
-    // Spawns get faster per wave
-    const spawnRate = Math.max(0.5, CONFIG.enemySpawnRate * Math.pow(0.9, gameState.wave));
-    
-    if (enemySpawnTimer <= 0 && Object.keys(currentEnemies).length < 60) {
-        enemySpawnTimer = spawnRate;
-        
-        // Pick a random player to spawn near
-        const peerIds = Object.keys(gameState.peers);
-        const targetId = peerIds[Math.floor(Math.random() * peerIds.length)];
-        const target = gameState.peers[targetId];
-        
-        if (target && !target.dead) {
-            // Spawn at edge of screen (approx 800px away)
-            const angle = Math.random() * Math.PI * 2;
-            const dist = 900; // Outside standard view
-            const ex = target.x + Math.cos(angle) * dist;
-            const ey = target.y + Math.sin(angle) * dist;
+    // 1. Wave Management
+    if (gameState.phase === 'active') {
+        if (elapsed > WAVE_DURATION) {
+            room.updateRoomState({
+                phase: 'rest',
+                waveStart: now
+            });
+            // We don't return here to allow existing enemies to keep moving
+        } else {
+            // Spawning Logic (Only during active phase)
+            enemySpawnTimer -= dt;
             
-            const id = generateUUID();
-            let type = 'basic';
-            let hp = 30;
-            let speed = 100;
-            
-            // Difficulty scaling
-            hp *= (1 + gameState.wave * 0.1);
-            speed *= (1 + gameState.wave * 0.02);
+            // Spawn Rate: Increases with Wave AND with time into the wave
+            // Base: 2s. Wave 10: 1s.
+            const waveIntensity = Math.min(gameState.wave * 0.1, 0.8);
+            const timeIntensity = (elapsed / WAVE_DURATION) * 0.5; // Up to 50% faster spawn at end of wave
+            const spawnInterval = CONFIG.enemySpawnRate / (1 + waveIntensity + timeIntensity);
 
-            if (gameState.wave > 3 && Math.random() < 0.2) type = 'fast';
-            if (gameState.wave > 6 && Math.random() < 0.1) type = 'elite';
+            if (enemySpawnTimer <= 0 && Object.keys(currentEnemies).length < (40 + gameState.wave * 5)) {
+                enemySpawnTimer = spawnInterval;
+                
+                // Pick a random player to spawn near
+                const peerIds = Object.keys(gameState.peers);
+                const targetId = peerIds[Math.floor(Math.random() * peerIds.length)];
+                const target = gameState.peers[targetId];
+                
+                if (target && !target.dead) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const dist = 900; 
+                    const ex = target.x + Math.cos(angle) * dist;
+                    const ey = target.y + Math.sin(angle) * dist;
+                    
+                    const id = generateUUID();
+                    let type = 'basic';
+                    let hp = 30;
+                    let speed = 100;
+                    
+                    // Difficulty scaling
+                    hp *= (1 + gameState.wave * 0.15);
+                    speed *= (1 + gameState.wave * 0.03);
 
-            if (type === 'fast') { speed *= 1.8; hp *= 0.6; }
-            if (type === 'elite') { speed *= 0.6; hp *= 3; }
+                    // Type Probabilities
+                    const rand = Math.random();
+                    if (gameState.wave >= 2 && rand < 0.25) type = 'fast';
+                    if (gameState.wave >= 4 && rand < 0.05) type = 'elite';
 
-            currentEnemies[id] = {
-                id, type, x: ex, y: ey, hp, maxHp: hp, speed
-            };
-            enemiesChanged = true;
+                    if (type === 'fast') { speed *= 1.8; hp *= 0.6; }
+                    if (type === 'elite') { speed *= 0.7; hp *= 4; }
+
+                    currentEnemies[id] = {
+                        id, type, x: ex, y: ey, hp, maxHp: hp, speed
+                    };
+                    enemiesChanged = true;
+                }
+            }
+        }
+    } else {
+        // Rest Phase
+        if (elapsed > REST_DURATION) {
+             room.updateRoomState({
+                phase: 'active',
+                wave: gameState.wave + 1,
+                waveStart: now
+            });
         }
     }
 
-    // 2. Enemy Movement & Logic
+    // 2. Enemy Movement & Logic (Runs always, even in rest, until they die)
     const peers = Object.values(gameState.peers);
     
     for (const id in currentEnemies) {
         const enemy = currentEnemies[id];
         
-        // Find closest living player
         let closest = null;
         let minDist = 99999;
         
         peers.forEach(p => {
             if (p.dead) return;
             const d = getDistance(enemy.x, enemy.y, p.x, p.y);
-            
-            // Check for Time Dilation
-            // If p.shopOpen is true and distance < 400
-            // We apply a "slow" factor to this specific interaction
-            
             if (d < minDist) {
                 minDist = d;
                 closest = p;
@@ -289,10 +324,8 @@ function updateHostLogic(dt) {
         });
 
         if (closest) {
-            // Determine speed
             let currentSpeed = enemy.speed;
             
-            // Check for any nearby player with Shop Open (Time Dilation)
             let inTimeBubble = false;
             peers.forEach(p => {
                 if (p.shopOpen && getDistance(enemy.x, enemy.y, p.x, p.y) < CONFIG.shopRadius) {
@@ -310,19 +343,9 @@ function updateHostLogic(dt) {
                 enemy.x += (dx / len) * currentSpeed * dt;
                 enemy.y += (dy / len) * currentSpeed * dt;
             }
-
-            // Simple collision with player (Damage)
-            if (len < 30) {
-                // Request damage on player? 
-                // Host logic: we can't force player HP update easily unless we own it.
-                // Instead, we trust clients to take damage, OR we send an event "damage_request".
-                // For this implementation, Host handles positions, Clients check their own collision with "ghosts" for damage.
-                // This prevents lag hits.
-            }
         }
         
-        // Cull distant enemies
-        if (minDist > 2000) {
+        if (minDist > 2500) { // Aggressive culling
             delete currentEnemies[id];
             enemiesChanged = true;
         }
@@ -608,7 +631,8 @@ function loop(timestamp) {
         if (pid === gameState.myId) continue;
         if (p.dead) continue;
         
-        drawSprite(ctx, assets.player, p.x - camera.x, p.y - camera.y, 48, 0);
+        const pImg = getPeerImage(p.avatarUrl);
+        drawSprite(ctx, pImg, p.x - camera.x, p.y - camera.y, 48, 0);
         
         // Name
         ctx.fillStyle = "white";
@@ -617,7 +641,6 @@ function loop(timestamp) {
         ctx.fillText(p.name || "Unknown", p.x - camera.x, p.y - camera.y - 35);
         
         if (p.shopOpen) {
-             // Visual cue for their time bubble
             ctx.beginPath();
             ctx.arc(p.x - camera.x, p.y - camera.y, CONFIG.shopRadius, 0, Math.PI * 2);
             ctx.strokeStyle = "rgba(0, 200, 255, 0.3)";
@@ -627,7 +650,8 @@ function loop(timestamp) {
 
     // Me
     if (!player.dead) {
-        drawSprite(ctx, assets.player, player.x - camera.x, player.y - camera.y, 48, 0);
+        const myImg = getPeerImage(gameState.peers[gameState.myId]?.avatarUrl);
+        drawSprite(ctx, myImg, player.x - camera.x, player.y - camera.y, 48, 0);
     }
 
     // Projectiles
@@ -675,13 +699,31 @@ function drawSprite(ctx, img, x, y, size, angle) {
 
 function updateUI() {
     document.getElementById('hp-text').innerText = `${Math.ceil(player.hp)}/${player.maxHp}`;
-    document.getElementById('hp-fill').style.width = `${(player.hp/player.maxHp)*100}%`;
+    document.getElementById('hp-fill').style.width = `${Math.max(0, (player.hp/player.maxHp)*100)}%`;
     document.getElementById('soul-count').innerText = player.souls;
     document.getElementById('wave-num').innerText = gameState.wave;
     document.getElementById('player-count').innerText = Object.keys(gameState.peers).length;
 
+    // Wave Timer Calculation
+    const elapsed = Date.now() - gameState.waveStart;
+    let timerText = "";
+    
+    if (gameState.phase === 'active') {
+        const remaining = Math.max(0, (45000 - elapsed) / 1000).toFixed(1);
+        timerText = `SURVIVE: ${remaining}s`;
+    } else {
+        const remaining = Math.max(0, (10000 - elapsed) / 1000).toFixed(1);
+        timerText = `REST: ${remaining}s`;
+    }
+
+    // Add timer to wave display or notification? 
+    // Let's replace Wave Num with Wave + Timer
+    document.getElementById('wave-num').innerHTML = `${gameState.wave} <span style="font-size:0.6em">(${timerText})</span>`;
+
     if (player.dead) {
         document.getElementById('notification-area').innerHTML = `<div class="notification">YOU DIED<br><small>Wait for reset</small></div>`;
+    } else if (gameState.phase === 'rest') {
+         document.getElementById('notification-area').innerHTML = `<div class="notification">WAVE COMPLETE<br><small>Prepare yourself...</small></div>`;
     } else if (player.shopCooldownTimer <= 0 && gameState.wave % 3 === 0 && !shopOpen) {
         document.getElementById('notification-area').innerHTML = `<div class="notification">PORTAL OPEN<br><small>Find the Gold Square</small></div>`;
     } else {

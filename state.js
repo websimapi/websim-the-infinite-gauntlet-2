@@ -7,6 +7,8 @@ export const gameState = {
     projectiles: [],
     events: [],
     wave: 1,
+    phase: 'active', // 'active' | 'rest'
+    waveStart: Date.now(),
     seed: Math.random() * 10000,
     startTime: Date.now(),
     myId: null
@@ -36,6 +38,8 @@ export async function initNetwork(onStateUpdate, onEvent) {
     // Subscribe to shared room state (enemies, wave info)
     room.subscribeRoomState((state) => {
         if (state.wave) gameState.wave = state.wave;
+        if (state.phase) gameState.phase = state.phase;
+        if (state.waveStart) gameState.waveStart = state.waveStart;
         if (state.seed) gameState.seed = state.seed;
         // Merge enemies logic - simpler to just overwrite for this scale
         if (state.enemies) {
@@ -61,6 +65,8 @@ export async function initNetwork(onStateUpdate, onEvent) {
 export function resetGameWorld() {
     room.updateRoomState({
         wave: 1,
+        phase: 'active',
+        waveStart: Date.now(),
         seed: Math.random() * 10000,
         startTime: Date.now(),
         enemies: {}
