@@ -1,4 +1,4 @@
-import { initNetwork, gameState, updateMyPresence, broadcastEvent, isHost, updateWorldState, resetGameWorld } from './state.js';
+import { initNetwork, gameState, updateMyPresence, broadcastEvent, isHost, updateWorldState, resetGameWorld, setRoomState } from './state.js';
 import { initWorld, renderWorld } from './world.js';
 import { lerp, getDistance, generateUUID, clamp } from './utils.js';
 import nipplejs from 'nipplejs';
@@ -241,7 +241,7 @@ function updateHostLogic(dt) {
     // 1. Wave Management
     if (gameState.phase === 'active') {
         if (elapsed > WAVE_DURATION) {
-            room.updateRoomState({
+            setRoomState({
                 phase: 'rest',
                 waveStart: now
             });
@@ -297,7 +297,7 @@ function updateHostLogic(dt) {
     } else {
         // Rest Phase
         if (elapsed > REST_DURATION) {
-             room.updateRoomState({
+             setRoomState({
                 phase: 'active',
                 wave: gameState.wave + 1,
                 waveStart: now
@@ -539,7 +539,7 @@ function loop(timestamp) {
                                  newEnemies[eid] = null; // Delete
                                  player.souls += 1;
                              }
-                             room.updateRoomState({ enemies: newEnemies });
+                             setRoomState({ enemies: newEnemies });
                          }
                     }
                     break;

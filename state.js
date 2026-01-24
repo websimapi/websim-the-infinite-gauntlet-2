@@ -97,3 +97,7 @@ export function updateWorldState(enemies, wave) {
         wave
     });
 }
+
+export function setRoomState(data) {
+    room.updateRoomState(data);
+}
