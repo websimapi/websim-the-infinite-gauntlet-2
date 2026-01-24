@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>The Infinite Gauntlet</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #050505;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace;
+            touch-action: none; /* Prevent browser zooming */
+        }
+
+        #game-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            display: block;
+        }
+
+        /* UI Layer */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* Let clicks pass to canvas/nipples */
+        }
+
+        .hud-element {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 8px;
+            border: 1px solid #444;
+            border-radius: 4px;
+            pointer-events: auto;
+        }
+
+        #stats-bar {
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+            display: flex;
+            gap: 20px;
+            font-weight: bold;
+            font-size: 1.2rem;
+            border-color: #ffd700;
+        }
+
+        #player-list {
+            top: 10px;
+            right: 10px;
+            font-size: 0.8rem;
+            text-align: right;
+        }
+
+        #health-ammo {
+            bottom: 20px;
+            left: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        .bar-container {
+            width: 200px;
+            height: 20px;
+            background: #333;
+            border: 1px solid #fff;
+            position: relative;
+        }
+
+        .bar-fill {
+            height: 100%;
+            transition: width 0.1s;
+        }
+
+        #hp-fill { background: #d32f2f; width: 100%; }
+        #ammo-fill { background: #fbc02d; width: 100%; }
+
+        /* Shop / Upgrade Modal */
+        #shop-modal {
+            display: none; /* Hidden by default */
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 80%;
+            max-width: 600px;
+            background: rgba(10, 10, 20, 0.95);
+            border: 2px solid #00e5ff;
+            box-shadow: 0 0 20px #00e5ff;
+            padding: 20px;
+            pointer-events: auto;
+            text-align: center;
+            z-index: 100;
+        }
+
+        #shop-modal.active {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .shop-timer {
+            font-size: 2rem;
+            color: #ff0055;
+            margin-bottom: 10px;
+            animation: pulse 0.5s infinite;
+        }
+
+        .shop-items {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+        }
+
+        .shop-item {
+            background: #222;
+            border: 1px solid #555;
+            padding: 15px;
+            width: 120px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .shop-item:hover {
+            background: #333;
+            border-color: #fff;
+            transform: scale(1.05);
+        }
+
+        .shop-item h4 { margin: 0 0 5px 0; color: #00e5ff; }
+        .shop-item p { font-size: 0.7rem; margin: 0; color: #ccc; }
+        .shop-item .cost { color: #ffd700; margin-top: 5px; font-weight: bold; }
+
+        /* Notification Area */
+        #notification-area {
+            position: absolute;
+            top: 20%;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+            pointer-events: none;
+        }
+        
+        .notification {
+            background: linear-gradient(90deg, transparent, rgba(0,0,0,0.8), transparent);
+            color: #fff;
+            padding: 10px 40px;
+            margin-bottom: 5px;
+            font-size: 1.2rem;
+            text-shadow: 0 0 5px black;
+            opacity: 1;
+            transition: opacity 1s;
+        }
+
+        /* Mobile Controls containers */
+        #zone-joystick-left {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            width: 150px;
+            height: 150px;
+            pointer-events: auto;
+            display: none; /* Enabled via JS on touch */
+        }
+        
+        #zone-joystick-right {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 150px;
+            height: 150px;
+            pointer-events: auto;
+            display: none; /* Enabled via JS on touch */
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 768px) {
+            #shop-modal { width: 90%; padding: 10px; }
+            .shop-item { width: 45%; }
+            .bar-container { width: 120px; }
+        }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "nipplejs": "https://esm.sh/nipplejs@0.10.1",
+                "simplex-noise": "https://esm.sh/simplex-noise@4.0.1"
+            }
+        }
+    </script>
+</head>
+<body>
+    <canvas id="game-canvas"></canvas>
+
+    <div id="ui-layer">
+        <div id="stats-bar" class="hud-element">
+            <div>WAVE: <span id="wave-num">1</span></div>
+            <div>SOULS: <span id="soul-count">0</span></div>
+        </div>
+
+        <div id="player-list" class="hud-element">
+            PLAYERS: <span id="player-count">1</span>
+        </div>
+
+        <div id="health-ammo" class="hud-element">
+            <div>
+                HP <span id="hp-text">100/100</span>
+                <div class="bar-container"><div id="hp-fill" class="bar-fill"></div></div>
+            </div>
+            <!-- Ammo hidden for simplicity in MVP, infinite ammo with reload mechanic implied or simple cooldowns -->
+        </div>
+
+        <div id="notification-area"></div>
+
+        <div id="shop-modal">
+            <div class="shop-timer">TIME DILATION: <span id="shop-countdown">5.0</span>s</div>
+            <h3>CHOOSE UPGRADE</h3>
+            <div class="shop-items" id="shop-items-container">
+                <!-- Items injected by JS -->
+            </div>
+        </div>
+
+        <!-- Touch Zones -->
+        <div id="zone-joystick-left"></div>
+        <div id="zone-joystick-right"></div>
+    </div>
+
+    <script type="module" src="./main.js"></script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>
